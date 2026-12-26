@@ -1,4 +1,3 @@
-
 package com.claptofindphone
 
 import android.app.*
@@ -20,172 +19,111 @@ class ClapDetectionService : Service() {
     private var listenThread: Thread? = null
     private var lastClapTime = 0L
     private var clapCount = 0
-
     private var tone: ToneGenerator? = null
     private var cameraManager: CameraManager? = null
     private var cameraId: String? = null
-
     private val channelId = "clap_finder"
+
+    private val prefs by lazy { getSharedPreferences("clap_settings", Context.MODE_PRIVATE) }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        cameraManager =
-            getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
     }
 
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int
-    ): Int {
-
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Clap To Find Phone")
             .setContentText("يستمع التطبيق إلى صوت التصفيق")
             .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
             .setOngoing(true)
             .build()
-
         startForeground(1, notification)
-
-        if (!isListening) {
-            startListening()
-        }
-
+        if (!isListening) startListening()
         return START_STICKY
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(
-                channelId,
-                "Clap Finder",
-                NotificationManager.IMPORTANCE_LOW
-            )
-
-            val manager =
-                getSystemService(NotificationManager::class.java)
-
-            manager.createNotificationChannel(channel)
+            val channel = NotificationChannel(channelId, "Clap Finder", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
     private fun startListening() {
         isListening = true
-
         listenThread = Thread {
             try {
                 val sampleRate = 44100
-
                 val bufferSize = AudioRecord.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
+                    sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
                 )
-
                 if (bufferSize <= 0) {
                     stopSelf()
                     return@Thread
                 }
-
                 recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
+                    MediaRecorder.AudioSource.MIC, sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                     bufferSize * 2
                 )
-
                 if (recorder?.state != AudioRecord.STATE_INITIALIZED) {
                     stopSelf()
                     return@Thread
                 }
-
                 val buffer = ShortArray(bufferSize)
-
                 recorder?.startRecording()
-
                 while (isListening) {
-                    val read = recorder?.read(
-                        buffer, 0, buffer.size
-                    ) ?: -1
-
+                    val read = recorder?.read(buffer, 0, buffer.size) ?: -1
                     if (read > 0) {
                         var maxAmplitude = 0
-
                         for (i in 0 until read) {
-                            maxAmplitude = maxOf(
-                                maxAmplitude,
-                                abs(buffer[i].toInt())
-                            )
+                            maxAmplitude = maxOf(maxAmplitude, abs(buffer[i].toInt()))
                         }
-
-                        if (maxAmplitude > 15000) {
-                            detectClap()
-                        }
+                        val sensitivity = prefs.getInt("sensitivity", 50).coerceIn(0, 100)
+                        val threshold = 26000 - (sensitivity * 200)
+                        if (maxAmplitude > threshold) detectClap()
                     }
                 }
-
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 stopSelf()
             }
         }
-
         listenThread?.start()
     }
 
     private fun detectClap() {
         val now = System.currentTimeMillis()
-
         if (now - lastClapTime < 350) return
-
         lastClapTime = now
-
         clapCount++
-
         if (clapCount >= 2) {
             clapCount = 0
             activateAlarm()
         }
-
-        Handler(Looper.getMainLooper()).postDelayed({
-            clapCount = 0
-        }, 1200)
+        Handler(Looper.getMainLooper()).postDelayed({ clapCount = 0 }, 1200)
     }
 
     private fun activateAlarm() {
         try {
-            tone?.release()
-
-            tone = ToneGenerator(
-                AudioManager.STREAM_ALARM,
-                100
-            )
-
-            tone?.startTone(
-                ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD,
-                5000
-            )
-
-            val vibrator =
-                getSystemService(Context.VIBRATOR_SERVICE)
-                    as Vibrator
-
-            if (Build.VERSION.SDK_INT >= 26) {
-                vibrator.vibrate(
-                    VibrationEffect.createWaveform(
-                        longArrayOf(0, 500, 300, 500, 300, 500),
-                        -1
-                    )
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(1500)
+            if (prefs.getBoolean("sound_enabled", true)) {
+                tone?.release()
+                tone = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+                tone?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 5000)
             }
 
-            toggleFlash()
+            if (prefs.getBoolean("vibration_enabled", true)) {
+                val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                if (Build.VERSION.SDK_INT >= 26) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 300, 500, 300, 500), -1))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(1500)
+                }
+            }
 
+            if (prefs.getBoolean("flash_enabled", true)) toggleFlash()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -194,27 +132,18 @@ class ClapDetectionService : Service() {
     private fun toggleFlash() {
         try {
             val manager = cameraManager ?: return
-
             if (cameraId == null) {
                 cameraId = manager.cameraIdList.firstOrNull {
                     manager.getCameraCharacteristics(it)
-                        .get(
-                            android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE
-                        ) == true
+                        .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
                 }
             }
-
             val id = cameraId ?: return
-
             manager.setTorchMode(id, true)
-
+            val duration = prefs.getInt("flash_duration", 5).coerceIn(1, 15) * 1000L
             Handler(Looper.getMainLooper()).postDelayed({
-                try {
-                    manager.setTorchMode(id, false)
-                } catch (_: Exception) {
-                }
-            }, 5000)
-
+                try { manager.setTorchMode(id, false) } catch (_: Exception) {}
+            }, duration)
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -222,25 +151,16 @@ class ClapDetectionService : Service() {
 
     override fun onDestroy() {
         isListening = false
-
         try {
             recorder?.stop()
             recorder?.release()
-        } catch (_: Exception) {
-        }
-
+        } catch (_: Exception) {}
         recorder = null
-
         try {
             tone?.release()
-            cameraId?.let {
-                cameraManager?.setTorchMode(it, false)
-            }
-        } catch (_: Exception) {
-        }
-
+            cameraId?.let { cameraManager?.setTorchMode(it, false) }
+        } catch (_: Exception) {}
         tone = null
-
         super.onDestroy()
     }
 
