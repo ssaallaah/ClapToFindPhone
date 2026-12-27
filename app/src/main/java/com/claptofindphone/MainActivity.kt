@@ -4,8 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Bundle
-import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -19,6 +20,12 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var sensitivityLabel: TextView
     private lateinit var flashDurationLabel: TextView
+    private lateinit var selectedSoundLabel: TextView
+
+    companion object {
+        private const val REQUEST_ALARM_SOUND = 200
+        private const val SOUND_URI_KEY = "alarm_sound_uri"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +62,26 @@ class MainActivity : Activity() {
 
         content.addView(heading("⚙️ إعدادات التنبيه"))
         content.addView(makeSwitch("تشغيل صوت التنبيه", "sound_enabled", true))
+
+        content.addView(heading("🎵 صوت التنبيه"))
+        selectedSoundLabel = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, 4, 0, 8)
+        }
+        content.addView(selectedSoundLabel)
+        content.addView(Button(this).apply {
+            text = "اختيار صوت التنبيه"
+            setOnClickListener { chooseAlarmSound() }
+        })
+        content.addView(Button(this).apply {
+            text = "استخدام الصوت الافتراضي"
+            setOnClickListener {
+                prefs.edit().remove(SOUND_URI_KEY).apply()
+                updateSelectedSoundLabel()
+            }
+        })
+        updateSelectedSoundLabel()
+
         content.addView(makeSwitch("تشغيل الاهتزاز", "vibration_enabled", true))
         content.addView(makeSwitch("تشغيل فلاش الكاميرا", "flash_enabled", true))
 
@@ -93,7 +120,7 @@ class MainActivity : Activity() {
 
         content.addView(heading("ملاحظة", 16f))
         content.addView(TextView(this).apply {
-            text = "تُحفظ الإعدادات تلقائيًا. قد تحتاج بعض الهواتف إلى السماح للتطبيق بالعمل في الخلفية."
+            text = "تُحفظ الإعدادات تلقائيًا. اختر نغمة من أصوات الجهاز، وسيستخدمها التطبيق عند اكتشاف التصفيق."
             textSize = 14f
         })
 
@@ -103,6 +130,50 @@ class MainActivity : Activity() {
 
         sensitivityLabel.text = "حساسية التصفيق: ${sensitivityName(sensitivity.progress)}"
         flashDurationLabel.text = "مدة الفلاش: ${duration.progress + 1} ثوانٍ"
+    }
+
+    private fun chooseAlarmSound() {
+        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "اختر صوت التنبيه")
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            val current = prefs.getString(SOUND_URI_KEY, null)?.let { Uri.parse(it) }
+            putExtra(
+                RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                current ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            )
+        }
+        try {
+            startActivityForResult(intent, REQUEST_ALARM_SOUND)
+        } catch (_: Exception) {
+            status.text = "تعذر فتح قائمة نغمات الجهاز"
+        }
+    }
+
+    @Deprecated("Deprecated in Android, retained for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_ALARM_SOUND && resultCode == Activity.RESULT_OK) {
+            val uri = data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            if (uri != null) {
+                prefs.edit().putString(SOUND_URI_KEY, uri.toString()).apply()
+            } else {
+                prefs.edit().remove(SOUND_URI_KEY).apply()
+            }
+            updateSelectedSoundLabel()
+        }
+    }
+
+    private fun updateSelectedSoundLabel() {
+        val uri = prefs.getString(SOUND_URI_KEY, null)?.let { Uri.parse(it) }
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val title = try {
+            RingtoneManager.getRingtone(this, uri)?.getTitle(this)
+        } catch (_: Exception) {
+            null
+        }
+        selectedSoundLabel.text = "الصوت الحالي: ${title ?: "الصوت الافتراضي"}"
     }
 
     private fun makeSwitch(label: String, key: String, defaultValue: Boolean): Switch {
