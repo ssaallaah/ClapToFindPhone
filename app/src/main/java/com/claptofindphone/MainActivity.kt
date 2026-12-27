@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Vibrator
 import android.content.Context
+import android.os.Build
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -34,6 +35,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
 
     companion object {
+        const val ACTION_START_FROM_BOOT = "com.claptofindphone.START_FROM_BOOT"
         private const val REQUEST_ALARM_SOUND = 200
         private const val REQUEST_AUDIO_PERMISSION = 100
         private const val SOUND_URI_KEY = "alarm_sound_uri"
@@ -46,6 +48,13 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildScreen()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 300)
+        }
+        if (intent?.action == ACTION_START_FROM_BOOT) {
+            handler.post { startDetection() }
+        }
     }
 
     private fun buildScreen() {
@@ -74,6 +83,11 @@ class MainActivity : Activity() {
             stopService(Intent(this, ClapDetectionService::class.java))
             status.text = "● متوقف — تم إيقاف البحث"
         })
+        actions.addView(makeSwitch(
+            "التشغيل بعد إعادة تشغيل الهاتف",
+            "auto_start_enabled",
+            true
+        ))
         root.addView(actions, weightedCardParams())
 
         val soundCard = card("🔔  صوت التنبيه", "اختر النغمة التي تريد سماعها عند العثور على الهاتف.")
