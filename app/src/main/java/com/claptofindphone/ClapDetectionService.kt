@@ -3,11 +3,13 @@ package com.claptofindphone
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.ToneGenerator
-import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.*
 import android.hardware.camera2.CameraManager
 import kotlin.math.abs
@@ -19,10 +21,11 @@ class ClapDetectionService : Service() {
     private var listenThread: Thread? = null
     private var lastClapTime = 0L
     private var clapCount = 0
-    private var tone: ToneGenerator? = null
+    private var alarmRingtone: Ringtone? = null
     private var cameraManager: CameraManager? = null
     private var cameraId: String? = null
     private val channelId = "clap_finder"
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val prefs by lazy { getSharedPreferences("clap_settings", Context.MODE_PRIVATE) }
 
@@ -102,16 +105,12 @@ class ClapDetectionService : Service() {
             clapCount = 0
             activateAlarm()
         }
-        Handler(Looper.getMainLooper()).postDelayed({ clapCount = 0 }, 1200)
+        mainHandler.postDelayed({ clapCount = 0 }, 1200)
     }
 
     private fun activateAlarm() {
         try {
-            if (prefs.getBoolean("sound_enabled", true)) {
-                tone?.release()
-                tone = ToneGenerator(AudioManager.STREAM_ALARM, 100)
-                tone?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 5000)
-            }
+            if (prefs.getBoolean("sound_enabled", true)) playSelectedAlarmSound()
 
             if (prefs.getBoolean("vibration_enabled", true)) {
                 val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
@@ -129,6 +128,36 @@ class ClapDetectionService : Service() {
         }
     }
 
+    private fun playSelectedAlarmSound() {
+        try {
+            alarmRingtone?.stop()
+            val savedUri = prefs.getString("alarm_sound_uri", null)
+            val soundUri = savedUri?.let { Uri.parse(it) }
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            val ringtone = RingtoneManager.getRingtone(this, soundUri)
+                ?: RingtoneManager.getRingtone(
+                    this,
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                )
+                ?: return
+
+            ringtone.audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            alarmRingtone = ringtone
+            ringtone.play()
+
+            mainHandler.postDelayed({
+                try {
+                    ringtone.stop()
+                } catch (_: Exception) {}
+            }, 10000L)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
     private fun toggleFlash() {
         try {
             val manager = cameraManager ?: return
@@ -141,7 +170,7 @@ class ClapDetectionService : Service() {
             val id = cameraId ?: return
             manager.setTorchMode(id, true)
             val duration = prefs.getInt("flash_duration", 5).coerceIn(1, 15) * 1000L
-            Handler(Looper.getMainLooper()).postDelayed({
+            mainHandler.postDelayed({
                 try { manager.setTorchMode(id, false) } catch (_: Exception) {}
             }, duration)
         } catch (e: Exception) {
@@ -157,10 +186,10 @@ class ClapDetectionService : Service() {
         } catch (_: Exception) {}
         recorder = null
         try {
-            tone?.release()
+            alarmRingtone?.stop()
             cameraId?.let { cameraManager?.setTorchMode(it, false) }
         } catch (_: Exception) {}
-        tone = null
+        alarmRingtone = null
         super.onDestroy()
     }
 
