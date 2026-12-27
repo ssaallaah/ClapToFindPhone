@@ -133,7 +133,6 @@ class MainActivity : Activity() {
             prefs.edit().clear().apply()
             previewRingtone?.stop()
             buildScreen()
-            setContentView(wrapInScroll(findRootView()))
         })
         root.addView(advanced, weightedCardParams())
 
@@ -148,11 +147,6 @@ class MainActivity : Activity() {
         sensitivityLabel.text = "حساسية التصفيق: ${sensitivityName(sensitivity.progress)}"
         flashDurationLabel.text = "مدة الفلاش: ${duration.progress + 1} ثانية"
     }
-
-    // Rebuild the screen after resetting preferences.
-    private var rebuiltRoot: LinearLayout? = null
-    private fun findRootView(): LinearLayout = rebuiltRoot ?: LinearLayout(this)
-    private fun wrapInScroll(view: LinearLayout): ScrollView = ScrollView(this).apply { addView(view) }
 
     private fun card(title: String, subtitle: String): LinearLayout {
         val box = LinearLayout(this).apply {
